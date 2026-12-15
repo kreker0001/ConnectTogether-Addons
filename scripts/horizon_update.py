@@ -17,7 +17,9 @@ from mirror import download, load_catalog
 
 CATALOG = "https://connecttogether.ru"
 REPOSITORY = "kreker0001/ConnectTogether-Addons"
-UPSTREAM = "horizon-rust/horizon"
+OFFICIAL = "horizon-rust/horizon"
+UPSTREAM = os.getenv("HORIZON_UPSTREAM_REPOSITORY") or OFFICIAL
+MIRROR = "https://mcp.playhorizon.dev/github/public"
 ASSET = "horizon-windows-x64.zip"
 WRAPPER = "ConnectTogether.Horizon.exe"
 WRAPPER_SHA256 = "012054c63eeb2f6441657a3118b3d1d6803d237b3aa83054430b47183288e350"
@@ -29,34 +31,98 @@ RELEASE_URL = f"https://github.com/{REPOSITORY}/releases/download/"
 RAW_URL = f"https://raw.githubusercontent.com/{REPOSITORY}/"
 
 
+class DownloadUnavailable(Exception):
+    pass
+
+
 def curl(url, *args):
     result = subprocess.run([
         "curl", "--silent", "--show-error", "--fail", "--location",
         "--proto", "=https", "--retry", "3", "--connect-timeout", "15",
-        "--max-time", "180", *args, url,
+        "--max-time", "180", "--write-out", "\n%{http_code}", *args, url,
     ], stdout=subprocess.PIPE)
+    body, _, status = result.stdout.rpartition(b"\n")
     if result.returncode:
-        raise SystemExit(f"Не удалось получить {url} (curl {result.returncode}).")
-    return result.stdout
+        raise DownloadUnavailable(f"{url} (HTTP {status.decode('ascii')}, curl {result.returncode})")
+    return body
 
 
-def latest_asset():
-    headers = ["--header", "Accept: application/vnd.github+json"]
-    if token := os.getenv("GH_TOKEN"):
+def upstream_headers(accept):
+    headers = ["--header", f"Accept: {accept}"]
+    if token := os.getenv("HORIZON_READ_TOKEN") or os.getenv("GH_TOKEN"):
         headers += ["--header", f"Authorization: Bearer {token}"]
-    releases = json.loads(curl(f"https://api.github.com/repos/{UPSTREAM}/releases?per_page=30", *headers))
-    candidates = [
-        (release, asset) for release in releases if not release["draft"] and release["published_at"]
-        for asset in release["assets"] if asset["name"] == ASSET and asset["state"] == "uploaded"
-    ]
-    if not candidates:
-        raise ValueError("В последних релизах Horizon нет ZIP для Windows x64.")
-    release, asset = max(candidates, key=lambda item: item[0]["published_at"])
-    return release["tag_name"], asset
+    return headers
 
 
-def fetch_zip(url, digest, destination):
-    curl(url, "--output", str(destination))
+def windows_asset(release):
+    if (UPSTREAM == OFFICIAL and release["tag_name"] != "nightly") or release["draft"] or not release["published_at"]:
+        raise ValueError("Ответ не содержит опубликованную игровую сборку Horizon.")
+    for asset in release["assets"]:
+        if asset["name"] == ASSET and asset["state"] == "uploaded":
+            digest = asset.get("digest")
+            if digest is not None and not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+                raise ValueError("Некорректная контрольная сумма архива в данных релиза Horizon.")
+            return asset, digest[7:] if digest else None
+    raise DownloadUnavailable(f"В {release['tag_name']} пока нет {ASSET}.")
+
+
+def fetch_upstream(destination):
+    if not re.fullmatch(r"[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+", UPSTREAM) or UPSTREAM.split("/")[1] in (".", ".."):
+        raise ValueError("HORIZON_UPSTREAM_REPOSITORY должен иметь формат владелец/репозиторий.")
+    api = f"https://api.github.com/repos/{UPSTREAM}"
+    failures = []
+    digest = size = None
+    tag = "nightly"
+    try:
+        headers = upstream_headers("application/vnd.github+json")
+        if UPSTREAM == OFFICIAL:
+            release = json.loads(curl(f"{api}/releases/tags/nightly", *headers))
+        else:
+            releases = json.loads(curl(f"{api}/releases?per_page=30", *headers))
+            candidates = (r for r in releases if not r["draft"] and r["published_at"]
+                          and any(a["name"] == ASSET and a["state"] == "uploaded" for a in r["assets"]))
+            release = max(candidates, key=lambda r: r["published_at"], default=None)
+            if release is None:
+                raise DownloadUnavailable(f"В релизах {UPSTREAM} пока нет {ASSET}.")
+            tag = release["tag_name"]
+        asset, digest = windows_asset(release)
+        size = asset["size"]
+        sha = fetch_zip(f"{api}/releases/assets/{int(asset['id'])}", digest, destination,
+                        *upstream_headers("application/octet-stream"), size=size)
+        return tag, sha
+    except DownloadUnavailable as error:
+        failures.append(str(error))
+
+    if not digest and UPSTREAM == OFFICIAL:
+        # Use the same cached query as the launcher. Kira serves metadata, not ZIP files.
+        try:
+            releases = json.loads(curl(f"{MIRROR}/repos/{OFFICIAL}/releases?per_page=100"))
+            nightly = next((r for r in releases if r["tag_name"] == "nightly"), None)
+            if nightly:
+                asset, digest = windows_asset(nightly)
+                size = asset["size"]
+        except DownloadUnavailable as error:
+            failures.append(str(error))
+
+    # Release downloads and their checksum file do not require an API request.
+    direct = f"https://github.com/{UPSTREAM}/releases/download/{quote(tag, safe='')}"
+    try:
+        if not digest:
+            sums = curl(f"{direct}/SHA256SUMS").decode("utf-8")
+            checks = re.findall(rf"^([0-9a-fA-F]{{64}})[ \t]+\*?{re.escape(ASSET)}\r?$", sums, re.MULTILINE)
+            if len(checks) != 1:
+                raise ValueError(f"В SHA256SUMS должна быть ровно одна запись для {ASSET}.")
+            digest = checks[0].lower()
+        return tag, fetch_zip(f"{direct}/{ASSET}", digest, destination, size=size)
+    except DownloadUnavailable as error:
+        failures.append(str(error))
+    raise DownloadUnavailable("Не удалось получить новую сборку Horizon. " + "; ".join(failures))
+
+
+def fetch_zip(url, digest, destination, *headers, size=None):
+    curl(url, *headers, "--output", str(destination))
+    if size is not None and destination.stat().st_size != size:
+        raise ValueError(f"Размер ZIP {url} не совпадает с данными релиза.")
     with destination.open("rb") as stream:
         actual = hashlib.file_digest(stream, "sha256").hexdigest()
     if digest and actual != digest:
@@ -132,7 +198,7 @@ def add_server_settings(manifest):
         config[property_name] = f"{{setting:{setting_id}}}"
 
 
-def build(published, upstream_tag, asset, output, scratch):
+def build(published, upstream_tag, upstream_sha, output, scratch):
     manifest = copy.deepcopy(published)
     add_server_settings(manifest)
     server = next(item for item in published["install"] if item["id"] == "server")
@@ -146,14 +212,7 @@ def build(published, upstream_tag, asset, output, scratch):
     ):
         raise ValueError("Неизвестный источник опубликованного ZIP с обёрткой.")
 
-    asset_url = f"https://github.com/{UPSTREAM}/releases/download/{quote(upstream_tag, safe='')}/{ASSET}"
-    digest = asset.get("digest")
-    if digest is not None and not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
-        raise ValueError("GitHub вернул неподдерживаемый формат хэша архива Horizon.")
     upstream_path = scratch / "upstream.zip"
-    upstream_sha = fetch_zip(asset_url, digest[7:] if digest else None, upstream_path)
-    if upstream_path.stat().st_size != asset["size"]:
-        raise ValueError("Размер скачанного ZIP не совпадает с данными GitHub.")
     base_path = scratch / "published.zip"
     fetch_zip(server["url"], server["sha256"].lower(), base_path)
 
@@ -194,7 +253,8 @@ def build(published, upstream_tag, asset, output, scratch):
     (output / MANIFEST).write_bytes(data)
     (output / "release-tag").write_text(tag, encoding="ascii")
     (output / "release-notes.md").write_text(
-        f"Сборка Horizon из [релиза upstream](https://github.com/{UPSTREAM}/releases/tag/{quote(upstream_tag, safe='')}).\n\n"
+        f"Сборка Horizon из [игрового релиза](https://github.com/{UPSTREAM}/releases/tag/{quote(upstream_tag, safe='')}).\n\n"
+        f"SHA-256 исходного ZIP: `{upstream_sha}`.\n\n"
         "Скачайте Horizon.ctaddon и проверьте установку, первый запуск на Windows и вход второго игрока. "
         "После проверки отправьте файл на рассмотрение через ConnectTogether.\n",
         encoding="utf-8",
@@ -202,15 +262,23 @@ def build(published, upstream_tag, asset, output, scratch):
 
 
 def main(output):
-    entry = next(entry for entry in load_catalog(CATALOG) if entry["id"] == "horizon")
-    published = json.loads(download(CATALOG, entry))
-    tag, asset = latest_asset()
     with tempfile.TemporaryDirectory() as directory:
-        build(published, tag, asset, output, Path(directory))
+        scratch = Path(directory)
+        tag, upstream_sha = fetch_upstream(scratch / "upstream.zip")
+        entry = next(entry for entry in load_catalog(CATALOG) if entry["id"] == "horizon")
+        published = json.loads(download(CATALOG, entry))
+        build(published, tag, upstream_sha, output, scratch)
 
 
 if __name__ == "__main__":
     try:
         main(Path(sys.argv[1]))
+    except DownloadUnavailable as error:
+        if summary := os.getenv("GITHUB_STEP_SUMMARY"):
+            with open(summary, "a", encoding="utf-8") as stream:
+                print(f"Сборка не завершена. {error}\n\n"
+                      f"[Ранее подготовленные версии Horizon](https://github.com/{REPOSITORY}/releases?q=horizon-addon)",
+                      file=stream)
+        raise SystemExit(str(error)) from None
     except (ValueError, KeyError) as error:
         raise SystemExit(str(error)) from None

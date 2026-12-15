@@ -26,14 +26,21 @@ jobs:
           persist-credentials: false
 
       - name: Собрать ZIP и манифест Horizon
-        run: python3 scripts/horizon_update.py "$RUNNER_TEMP/horizon-update"
-
-      - name: Проверить манифест и опубликовать кандидат в Releases
+        id: prepare
+        env:
+          HORIZON_UPSTREAM_REPOSITORY: ${{ vars.HORIZON_UPSTREAM_REPOSITORY }}
+          HORIZON_READ_TOKEN: ${{ secrets.HORIZON_READ_TOKEN }}
         run: |
           output="$RUNNER_TEMP/horizon-update"
-          if [ ! -f "$output/release-tag" ]; then
-            exit 0
+          python3 scripts/horizon_update.py "$output"
+          if [ -f "$output/release-tag" ]; then
+            echo 'candidate=true' >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Проверить манифест и опубликовать кандидат в Releases
+        if: steps.prepare.outputs.candidate == 'true'
+        run: |
+          output="$RUNNER_TEMP/horizon-update"
           tag=$(cat "$output/release-tag")
           gh release download "$ADDON_CHECK" --repo "$GITHUB_REPOSITORY" --pattern addon-check-linux-x64 --dir "$RUNNER_TEMP"
           chmod +x "$RUNNER_TEMP/addon-check-linux-x64"
