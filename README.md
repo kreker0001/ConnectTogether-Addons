@@ -65,11 +65,10 @@
 |---|---|---|---|---|
 | GT New Horizons | [`gtnh`](addons/gtnh/addon.json) | ставит сервер | 1.0.0 | frmeister |
 | Horizon | [`horizon`](addons/horizon/addon.json) | ставит сервер | 1.2.13 | Команда ConnectTogether |
-| Моя игра | [`123`](addons/123/addon.json) | сервер с инструкцией | 1.0.0 | By./UDAV TimeRust |
 <!-- addons:end -->
 
 Встроенные игры можно посмотреть в **Настройки → Дополнения → Встроенные** или в [списке на сайте](https://connecttogether.ru/#games).
-Повторно добавлять их не нужно. В [`examples/`](examples) есть примеры манифестов для создания собственных дополнений.
+Повторно добавлять их не нужно. В [`examples/`](examples) есть примеры манифестов, включая [шаблон сервера из меню игры](examples/my-game/addon.json).
 
 ## Лицензия
 
