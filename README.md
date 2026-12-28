@@ -66,12 +66,12 @@
 <!-- addons:start -->
 | Игра | Папка | Вид | Версия | Автор |
 |---|---|---|---|---|
-| Horizon | [`horizon`](addons/horizon/addon.json) | ставит сервер | 1.2.3 | Команда ConnectTogether |
-| Моя игра | [`123`](addons/123/addon.json) | сервер с инструкцией | 1.0.0 | By./UDAV TimeRust |
+| GT New Horizons | [`gtnh`](addons/gtnh/addon.json) | ставит сервер | 1.0.0 | frmeister |
+| Horizon | [`horizon`](addons/horizon/addon.json) | ставит сервер | 1.2.13 | Команда ConnectTogether |
 <!-- addons:end -->
 
-Эти игры уже встроены в приложение, ставить их отсюда не нужно: Minecraft (Java и Bedrock), Rust, Terraria, Valheim,
-7 Days to Die, Project Zomboid, Palworld, V Rising, Enshrouded, Satisfactory и Core Keeper. Их манифесты лежат в [`examples/`](examples) — с них удобно начинать своё.
+Встроенные игры можно посмотреть в **Настройки → Дополнения → Встроенные** или в [списке на сайте](https://connecttogether.ru/#games).
+Повторно добавлять их не нужно. В [`examples/`](examples) есть примеры манифестов, включая [шаблон сервера из меню игры](examples/my-game/addon.json).
 
 ## Лицензия
 
