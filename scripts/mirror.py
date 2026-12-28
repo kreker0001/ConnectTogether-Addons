@@ -64,6 +64,21 @@ def download(server: str, entry: dict) -> bytes:
     return data
 
 
+def card_files(server: str, entry: dict) -> dict:
+    files = {}
+    for key, name, limit in (("descriptionSha256", "description.txt", 8000), ("avatarSha256", "avatar.png", 49152)):
+        # Older servers do not advertise card support. Preserve files during an upgrade.
+        if key not in entry:
+            continue
+        data = None
+        if entry[key]:
+            data = get(f"{server.rstrip('/')}/api/addons/{entry['id']}/{name}")
+            if len(data) > limit or hashlib.sha256(data).hexdigest() != entry[key]:
+                raise SystemExit(f"{entry['id']}: неверный размер или sha256 файла {name}")
+        files[name] = data
+    return files
+
+
 def table(addons: list) -> str:
     if not addons:
         return "Пока пусто — опубликуйте первое из приложения."
@@ -86,6 +101,8 @@ def main() -> int:
     addons = load_catalog(args.server)
     texts = {entry["id"]: download(args.server, entry) for entry in addons}
 
+    cards = {entry["id"]: card_files(args.server, entry) for entry in addons}
+
     folder.mkdir(exist_ok=True)
     for path in folder.iterdir():
         # addons/ ведёт каталог: снятые с него и чужие папки уходят, README папки остаётся
@@ -98,6 +115,12 @@ def main() -> int:
         if not target.exists() or target.read_bytes() != data:
             target.write_bytes(data)
             print(f"Обновлено: {addon_id}")
+        for name, content in cards[addon_id].items():
+            path = target.parent / name
+            if content is None:
+                path.unlink(missing_ok=True)
+            elif not path.exists() or path.read_bytes() != content:
+                path.write_bytes(content)
 
     readme = root / "README.md"
     text = readme.read_text(encoding="utf-8")
