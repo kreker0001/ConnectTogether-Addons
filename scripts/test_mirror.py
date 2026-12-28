@@ -12,7 +12,7 @@ class MirrorTests(unittest.TestCase):
     def test_card_files_follow_the_approved_manifest(self):
         manifest = b'{"id":"sample"}'
         description = "Сервер для друзей".encode()
-        png = b"png bytes"
+        png = b"png bytes" * 10000  # A wide banner exceeds the legacy 48 KiB limit.
         entry = dict(id="sample", sha256=hashlib.sha256(manifest).hexdigest(),
                      descriptionSha256=hashlib.sha256(description).hexdigest(),
                      avatarSha256=hashlib.sha256(png).hexdigest())

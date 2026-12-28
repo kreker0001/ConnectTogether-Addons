@@ -66,7 +66,7 @@ def download(server: str, entry: dict) -> bytes:
 
 def card_files(server: str, entry: dict) -> dict:
     files = {}
-    for key, name, limit in (("descriptionSha256", "description.txt", 8000), ("avatarSha256", "avatar.png", 49152)):
+    for key, name, limit in (("descriptionSha256", "description.txt", 8000), ("avatarSha256", "avatar.png", 393216)):
         # Older servers do not advertise card support. Preserve files during an upgrade.
         if key not in entry:
             continue
