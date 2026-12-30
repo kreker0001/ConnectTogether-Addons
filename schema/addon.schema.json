@@ -21,6 +21,9 @@
       "description": "Иконка из набора приложения, например cube, axe, gamepad, server, puzzle. Неизвестная — puzzle."
     },
     "version": { "type": "string", "minLength": 1, "description": "Версия дополнения. Новая версия того же id заменяет прежнюю." },
+    "gameVersion": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._+-]{0,47}$", "description": "Версия игры для сравнения сохранений." },
+    "serverVersion": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._+-]{0,47}$", "description": "Версия сервера игры." },
+    "modpackVersion": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._+-]{0,47}$", "description": "Версия сборки модов." },
     "author": { "type": "string", "minLength": 1, "description": "Кто сделал и поддерживает дополнение." },
     "portConnection": { "type": "boolean", "description": "Настраиваемое подключение по порту к запущенной игре или серверу. Используется без launch." },
     "requirements": { "$ref": "#/$defs/requirements" },

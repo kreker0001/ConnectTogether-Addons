@@ -15,6 +15,7 @@ import json
 import re
 import shutil
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -45,7 +46,9 @@ def load_catalog(server: str) -> list:
     addons = catalog.get("addons")
     if not isinstance(addons, list):
         raise SystemExit("Сервер прислал не каталог: нет списка addons")
-    return addons
+    paused = {(item["addonId"], item["version"]) for item in catalog.get("overview") or []
+              if item.get("paused") is True}
+    return [entry for entry in addons if (entry["id"], entry.get("version")) not in paused]
 
 
 def download(server: str, entry: dict) -> bytes:
@@ -62,6 +65,21 @@ def download(server: str, entry: dict) -> bytes:
     if manifest.get("id") != addon_id:
         raise SystemExit(f"{addon_id}: в тексте id {manifest.get('id')!r}")
     return data
+
+
+def card_files(server: str, entry: dict) -> dict:
+    files = {}
+    for key, name, limit in (("descriptionSha256", "description.txt", 8000), ("avatarSha256", "avatar.png", 393216)):
+        # Older servers do not advertise card support. Preserve files during an upgrade.
+        if key not in entry:
+            continue
+        data = None
+        if entry[key]:
+            data = get(f"{server.rstrip('/')}/api/addons/{entry['id']}/{name}")
+            if len(data) > limit or hashlib.sha256(data).hexdigest() != entry[key]:
+                raise SystemExit(f"{entry['id']}: неверный размер или sha256 файла {name}")
+        files[name] = data
+    return files
 
 
 def table(addons: list) -> str:
@@ -83,8 +101,22 @@ def main() -> int:
     root = Path(args.root)
     folder = root / "addons"
 
-    addons = load_catalog(args.server)
-    texts = {entry["id"]: download(args.server, entry) for entry in addons}
+    # A pause can happen after the catalogue response. Never keep a blocked
+    # manifest available from the public mirror. Other failures abort before writes.
+    addons, texts, cards = [], {}, {}
+    for entry in load_catalog(args.server):
+        addon_id = entry["id"]
+        try:
+            manifest = download(args.server, entry)
+            card = card_files(args.server, entry)
+        except urllib.error.HTTPError as error:
+            if error.code != 423:
+                raise
+            print(f"Приостановлено: {addon_id}")
+            continue
+        addons.append(entry)
+        texts[addon_id] = manifest
+        cards[addon_id] = card
 
     folder.mkdir(exist_ok=True)
     for path in folder.iterdir():
@@ -98,6 +130,12 @@ def main() -> int:
         if not target.exists() or target.read_bytes() != data:
             target.write_bytes(data)
             print(f"Обновлено: {addon_id}")
+        for name, content in cards[addon_id].items():
+            path = target.parent / name
+            if content is None:
+                path.unlink(missing_ok=True)
+            elif not path.exists() or path.read_bytes() != content:
+                path.write_bytes(content)
 
     readme = root / "README.md"
     text = readme.read_text(encoding="utf-8")
