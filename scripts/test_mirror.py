@@ -2,6 +2,7 @@ import hashlib
 import json
 import tempfile
 import unittest
+from urllib.error import HTTPError
 from pathlib import Path
 from unittest.mock import patch
 
@@ -9,6 +10,51 @@ import mirror
 
 
 class MirrorTests(unittest.TestCase):
+    def test_pause_resume_and_http_errors(self):
+        def entry(name):
+            digest = hashlib.sha256(json.dumps({"id": name}).encode()).hexdigest()
+            return dict(id=name, version="1", sha256=digest)
+
+        catalog = {"addons": [entry("first"), entry("second")]}
+        status = None
+
+        def reply(url):
+            if url.endswith("/api/addons"):
+                return json.dumps(catalog).encode()
+            name = url.split("/")[-2]
+            if name == "first" and status:
+                raise HTTPError(url, status, "unavailable", {}, None)
+            return json.dumps({"id": name}).encode()
+
+        with tempfile.TemporaryDirectory() as root, patch("sys.argv", ["mirror", "--root", root]), \
+                patch.object(mirror, "get", side_effect=reply):
+            readme = Path(root) / "README.md"
+            readme.write_text(mirror.START + mirror.END)
+            folder = Path(root) / "addons"
+            mirror.main()
+            catalog["overview"] = [dict(addonId="first", version="1", paused=True)]
+            status = 500  # Known pauses must not request the manifest at all.
+            mirror.main()
+            self.assertFalse((folder / "first").exists())
+            self.assertNotIn("addons/first", readme.read_text())
+            self.assertTrue((folder / "second" / "addon.json").exists())
+            catalog["overview"][0]["version"] = "0"
+            status = None
+            mirror.main()
+            self.assertTrue((folder / "first" / "addon.json").exists())
+            before = readme.read_bytes()
+            status = 500
+            with self.assertRaises(HTTPError):
+                mirror.main()
+            self.assertEqual(before, readme.read_bytes())
+            self.assertTrue((folder / "first" / "addon.json").exists())
+            status = 423
+            catalog["addons"].append(entry("third"))
+            mirror.main()
+            self.assertFalse((folder / "first").exists())
+            self.assertIn("addons/third", readme.read_text())
+            self.assertTrue((folder / "third" / "addon.json").exists())
+
     def test_card_files_follow_the_approved_manifest(self):
         manifest = b'{"id":"sample"}'
         description = "Сервер для друзей".encode()
