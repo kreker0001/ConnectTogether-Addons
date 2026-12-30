@@ -15,6 +15,7 @@ import json
 import re
 import shutil
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -45,7 +46,9 @@ def load_catalog(server: str) -> list:
     addons = catalog.get("addons")
     if not isinstance(addons, list):
         raise SystemExit("Сервер прислал не каталог: нет списка addons")
-    return addons
+    paused = {(item["addonId"], item["version"]) for item in catalog.get("overview") or []
+              if item.get("paused") is True}
+    return [entry for entry in addons if (entry["id"], entry.get("version")) not in paused]
 
 
 def download(server: str, entry: dict) -> bytes:
@@ -98,10 +101,22 @@ def main() -> int:
     root = Path(args.root)
     folder = root / "addons"
 
-    addons = load_catalog(args.server)
-    texts = {entry["id"]: download(args.server, entry) for entry in addons}
-
-    cards = {entry["id"]: card_files(args.server, entry) for entry in addons}
+    # A pause can happen after the catalogue response. Never keep a blocked
+    # manifest available from the public mirror. Other failures abort before writes.
+    addons, texts, cards = [], {}, {}
+    for entry in load_catalog(args.server):
+        addon_id = entry["id"]
+        try:
+            manifest = download(args.server, entry)
+            card = card_files(args.server, entry)
+        except urllib.error.HTTPError as error:
+            if error.code != 423:
+                raise
+            print(f"Приостановлено: {addon_id}")
+            continue
+        addons.append(entry)
+        texts[addon_id] = manifest
+        cards[addon_id] = card
 
     folder.mkdir(exist_ok=True)
     for path in folder.iterdir():
